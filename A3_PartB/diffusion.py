@@ -80,8 +80,28 @@ class Diffusion(nn.Module):
         """
         ## TODO: Implement the initialization of the diffusion process ##
         # 1. define the scheduler here
+        alphas = cosine_schedule(self.num_timesteps)
+        alphas_cumprod = torch.cumprod(alphas, dim=0)
+        alphas_cumprod_prev = F.pad(alphas_cumprod[:-1], (1, 0), value=1.0)
+
         # 2. pre-compute the coefficients for the diffusion process
-        
+        register = lambda name, val: self.register_buffer(name, val.float(), persistent=False)
+
+        register("alphas", alphas)
+        register("alphas_cumprod", alphas_cumprod)
+        register("alphas_cumprod_prev", alphas_cumprod_prev)
+
+        register("sqrt_alphas_cumprod", torch.sqrt(alphas_cumprod))
+        register("sqrt_one_minus_alphas_cumprod", torch.sqrt(1.0 - alphas_cumprod))
+
+        register("sqrt_recip_alphas_cumprod", torch.sqrt(1.0 / alphas_cumprod))
+
+        register("posterior_mean_coef_xt",
+                 torch.sqrt(alphas) * (1.0 - alphas_cumprod_prev) / (1.0 - alphas_cumprod))
+        register("posterior_mean_coef_x0",
+                 torch.sqrt(alphas_cumprod_prev) * (1.0 - alphas) / (1.0 - alphas_cumprod))
+        register("posterior_variance",
+                 (1.0 - alphas_cumprod_prev) / (1.0 - alphas_cumprod) * (1.0 - alphas))
         # ###########################################################
 
     # backward diffusion
@@ -99,12 +119,24 @@ class Diffusion(nn.Module):
         ####### TODO: Implement the p_sample function #######
         # sample x_{t-1} from the gaussian distribution wrt. posterior mean and posterior variance
         # Hint: use extract function to get the coefficients at time t
-        ...
+        eps = self.model(x, t)
+
+        x0_hat = (
+            x - extract(self.sqrt_one_minus_alphas_cumprod, t, x.shape) * eps
+        ) * extract(self.sqrt_recip_alphas_cumprod, t, x.shape)
+        x0_hat = torch.clamp(x0_hat, -1.0, 1.0)
+
+        model_mean = (
+            extract(self.posterior_mean_coef_xt, t, x.shape) * x
+            + extract(self.posterior_mean_coef_x0, t, x.shape) * x0_hat
+        )
 
         if t_index == 0:
-            return ...
+            return model_mean
         else:
-            return ...
+            posterior_variance_t = extract(self.posterior_variance, t, x.shape)
+            z = torch.randn_like(x)
+            return model_mean + torch.sqrt(posterior_variance_t) * z
         # ####################################################
 
     @torch.no_grad()
@@ -122,6 +154,13 @@ class Diffusion(nn.Module):
         # 2. inside the loop, sample x_{t-1} from the reverse diffusion process
         # 3. clamp and unnormalize the generted image to valid pixel range
         # Hint: to get time index, you can use torch.full()
+        for i in tqdm(reversed(range(self.num_timesteps)), desc="sampling",
+                      total=self.num_timesteps, leave=False):
+            t = torch.full((b,), i, device=img.device, dtype=torch.long)
+            img = self.p_sample(img, t, i)
+
+        img = torch.clamp(img, -1.0, 1.0)
+        img = unnormalize_to_zero_to_one(img)
         return img
         # ####################################################
 
@@ -134,9 +173,15 @@ class Diffusion(nn.Module):
         Returns:
             The sampled images.
         """
+        was_training = self.model.training
         self.model.eval()
         #### TODO: Implement the p_sample_loop function ####
-        img = ...
+        device = self.alphas_cumprod.device
+        noise = torch.randn(
+            (batch_size, self.channels, self.image_size, self.image_size), device=device
+        )
+        img = self.p_sample_loop(noise)
+        self.model.train(was_training)
         return img
 
     # forward diffusion
@@ -151,7 +196,11 @@ class Diffusion(nn.Module):
             The sampled image.
         """
         ###### TODO: Implement the q_sample function #######
-        x_t = ...
+        noise = default(noise, lambda: torch.randn_like(x_0))
+        x_t = (
+            extract(self.sqrt_alphas_cumprod, t, x_0.shape) * x_0
+            + extract(self.sqrt_one_minus_alphas_cumprod, t, x_0.shape) * noise
+        )
         return x_t
 
     def p_losses(self, x_0, t, noise):
@@ -167,7 +216,10 @@ class Diffusion(nn.Module):
         ###### TODO: Implement the p_losses function #######
         # define loss function wrt. the model output and the target
         # Hint: you can use pytorch built-in loss functions: F.l1_loss
-        loss = ...
+        noise = default(noise, lambda: torch.randn_like(x_0))
+        x_t = self.q_sample(x_0, t, noise)
+        predicted_noise = self.model(x_t, t)
+        loss = F.l1_loss(predicted_noise, noise)
 
         return loss
         # ####################################################
@@ -184,4 +236,5 @@ class Diffusion(nn.Module):
         b, c, h, w, device, img_size, = *x_0.shape, x_0.device, self.image_size
         assert h == img_size and w == img_size, f'height and width of image must be {img_size}'
         ###### TODO: Implement the forward function #######
-        return ...
+        t = torch.randint(0, self.num_timesteps, (b,), device=device).long()
+        return self.p_losses(x_0, t, noise)
