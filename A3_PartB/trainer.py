@@ -196,8 +196,8 @@ class Trainer(object):
                 if self.fid:
                     # Make sure the images in the validation set are of the same size
                     self.val_folder = self.train_folder.replace("train", "val")
+                    os.makedirs(self.val_folder, exist_ok=True)
                     if len(os.listdir(self.val_folder)) == 0:
-                        os.makedirs(self.val_folder, exist_ok=True)
                         # resize the images in the training set and save them in the validation set
                         for img_name in os.listdir(
                             os.path.join(self.train_folder, self.data_class)
@@ -211,8 +211,10 @@ class Trainer(object):
 
                     fid_score = fid.compute_fid(save_folder, self.val_folder)
                     wandb.log({"fid": fid_score})
-                    self.save()
 
+                self.save()
+
+        self.save()
         images = self.model.sample(self.batch_size)
         grid = utils.make_grid(images)
         utils.save_image(
