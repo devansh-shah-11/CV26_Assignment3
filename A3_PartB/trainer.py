@@ -274,6 +274,6 @@ class Trainer(object):
                 img_backward.append(img_vis)
 
         # save the images in wandb
-        wandb.log({"forward_diffusion": [wandb.Image(img) for img in img_forward]})
-        wandb.log({"backward_diffusion": [wandb.Image(img) for img in img_backward]})
+        wandb.log({"forward_diffusion": [wandb.Image(utils.make_grid(x.cpu(), nrow=8)) for x in img_forward]})
+        wandb.log({"backward_diffusion": [wandb.Image(utils.make_grid(x.cpu(), nrow=8)) for x in img_backward]})
         # ####################################################################
