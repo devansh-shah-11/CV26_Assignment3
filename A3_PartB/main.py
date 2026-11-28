@@ -3,6 +3,7 @@ from trainer import Trainer
 from diffusion import Diffusion
 from unet import Unet
 import argparse
+import os
 import wandb
 import torch
 
@@ -60,6 +61,7 @@ if __name__ == "__main__":
 
     wandb.login()
     wandb.init(
+        entity=os.environ.get("WANDB_ENTITY", "devansh-shah-11"),
         project="DDPM_AFHQ",
         config=args.__dict__,
         reinit=True,
